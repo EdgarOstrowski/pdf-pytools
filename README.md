@@ -14,30 +14,31 @@ pip install -e .
 Combine multiple PDF files into one:
 
 ```bash
-pdf-pytools file1.pdf file2.pdf file3.pdf -m -o output.pdf
+pdf-pytools merge file1.pdf file2.pdf file3.pdf -o output.pdf
 ```
 
 ### Split a PDF
 
-Split a PDF at a given page number. The two halves are saved as `part1_<output>` and `part2_<output>`:
+Split after a given 1-based page number. That page is the last page in the
+first part. For example:
 
 ```bash
-pdf-pytools input.pdf -s 5 -o output.pdf 
+pdf-pytools split input.pdf --after 5 -o results/output.pdf
 ```
+
+The output files are `results/part1_output.pdf` and `results/part2_output.pdf`.
+The output directory must already exist.
 
 ### Remove Password
 
 Decrypt a password-protected PDF:
 
 ```bash
-pdf-pytools locked.pdf -d mypassword -o unlocked.pdf 
+pdf-pytools decrypt locked.pdf --password mypassword -o unlocked.pdf
 ```
 
-## Options
+Existing outputs are not overwritten unless `--force` is supplied. Input files
+are never overwritten, even with `--force`.
 
-| Flag | Description |
-|------|-------------|
-| `-m`, `--merge` | Merge all input files into the output file |
-| `-s`, `--split N` | Split input at page N (1-based) |
-| `-d`, `--decrypt PASSWORD` | Remove password protection |
-| `-o`, `--output FILE` | Output file name (required) |
+Only one action can be specified at a time. Use `pdf-pytools --help` or
+`pdf-pytools <command> --help` for command options.
