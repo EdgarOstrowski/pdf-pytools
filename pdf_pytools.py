@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+from pathlib import Path
 
 import PyPDF2
 
@@ -12,23 +13,52 @@ def _validate_input_files(pdf_files):
             sys.exit(f"Error: file not found: {f}")
 
 
-def merge_pdf_files(pdf_files, output_file):
+def _validate_output_files(pdf_files, output_files, force):
+    for index, output in enumerate(output_files):
+        for previous in output_files[:index]:
+            same_path = os.path.normcase(os.path.realpath(output)) == os.path.normcase(
+                os.path.realpath(previous)
+            )
+            if same_path or (
+                os.path.exists(output) and os.path.exists(previous)
+                and os.path.samefile(output, previous)
+            ):
+                sys.exit(f"Error: output files refer to the same file: {previous}, {output}")
+        for pdf in pdf_files:
+            same_path = os.path.normcase(os.path.realpath(output)) == os.path.normcase(
+                os.path.realpath(pdf)
+            )
+            if same_path or (
+                os.path.exists(output) and os.path.samefile(output, pdf)
+            ):
+                sys.exit(f"Error: output file would overwrite an input file: {output}")
+        if os.path.lexists(output) and not force:
+            sys.exit(f"Error: output file already exists: {output} (use --force to overwrite)")
+
+
+def merge_pdf_files(pdf_files, output_file, force=False):
     if not pdf_files:
         sys.exit("Error: at least one input PDF file is required for merging.")
     _validate_input_files(pdf_files)
+    _validate_output_files(pdf_files, [output_file], force)
 
     merger = PyPDF2.PdfWriter()
     try:
         for pdf in pdf_files:
             merger.append(pdf)
-        with open(output_file, 'wb') as f:
+        with open(output_file, 'wb' if force else 'xb') as f:
             merger.write(f)
     finally:
         merger.close()
 
 
-def split_pdf_files(pdf_file, output_file, split_page):
+def split_pdf_files(pdf_file, output_file, split_page, force=False):
     _validate_input_files([pdf_file])
+    output = Path(output_file)
+    if not output.name:
+        sys.exit("Error: output must be a file name.")
+    outputs = [output.with_name(f'part{i}_{output.name}') for i in (1, 2)]
+    _validate_output_files([pdf_file], outputs, force)
 
     with open(pdf_file, 'rb') as infile:
         reader = PyPDF2.PdfReader(infile)
@@ -48,14 +78,15 @@ def split_pdf_files(pdf_file, output_file, split_page):
         for i in range(split_page, total_pages):
             writer2.add_page(reader.pages[i])
 
-        with open(f'part1_{output_file}', 'wb') as outfile1:
+        with open(outputs[0], 'wb' if force else 'xb') as outfile1:
             writer1.write(outfile1)
-        with open(f'part2_{output_file}', 'wb') as outfile2:
+        with open(outputs[1], 'wb' if force else 'xb') as outfile2:
             writer2.write(outfile2)
 
 
-def remove_password(pdf_file, output_file, password):
+def remove_password(pdf_file, output_file, password, force=False):
     _validate_input_files([pdf_file])
+    _validate_output_files([pdf_file], [output_file], force)
 
     with open(pdf_file, 'rb') as infile:
         reader = PyPDF2.PdfReader(infile)
@@ -69,39 +100,47 @@ def remove_password(pdf_file, output_file, password):
         for page in reader.pages:
             writer.add_page(page)
 
-        with open(output_file, 'wb') as f:
+        with open(output_file, 'wb' if force else 'xb') as f:
             writer.write(f)
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description='Process some PDF files.')
-    parser.add_argument('pdf_files', nargs='*', help='Input PDF file(s)')
+    parser = argparse.ArgumentParser(description='Merge, split, or decrypt PDF files.')
+    subparsers = parser.add_subparsers(dest='action', required=True)
 
-    parser.add_argument('-m', '--merge', action='store_true',
-                        help='Merge the input PDF files into a single file')
-    parser.add_argument('-o', '--output', help='Output PDF file name', required=True)
-    parser.add_argument('-s', '--split', help='Split at given page number (1-based)', type=int)
-    parser.add_argument('-d', '--decrypt', help='Password to remove from an encrypted PDF', type=str)
+    merge = subparsers.add_parser('merge', help='Merge PDF files')
+    merge.add_argument('pdf_files', nargs='+', help='Input PDF file(s)')
+
+    split = subparsers.add_parser(
+        'split', help='Split a PDF into two files',
+        description='Split after page N (1-based), keeping page N in the first part. '
+                    'Outputs are part1_<output> and part2_<output> in the output directory.',
+    )
+    split.add_argument('pdf_files', nargs=1, help='Input PDF file')
+    split.add_argument('--after', dest='split', required=True, type=int,
+                       help='Last page in the first part (1-based)')
+
+    decrypt = subparsers.add_parser('decrypt', help='Remove PDF password protection')
+    decrypt.add_argument('pdf_files', nargs=1, help='Input PDF file')
+    decrypt.add_argument('--password', dest='decrypt', required=True,
+                         help='Password for the input PDF')
+
+    for action_parser in (merge, split, decrypt):
+        action_parser.add_argument('-o', '--output', required=True, help='Output PDF file name')
+        action_parser.add_argument('--force', action='store_true',
+                                   help='Overwrite existing output files')
     return parser
 
 
 def main():
-    parser = build_parser()
-    args = parser.parse_args()
+    args = build_parser().parse_args()
 
-    if args.merge:
-        merge_pdf_files(args.pdf_files, args.output)
-    elif args.split is not None:
-        if len(args.pdf_files) != 1:
-            sys.exit("Error: exactly one input PDF file is required for splitting.")
-        split_pdf_files(args.pdf_files[0], args.output, args.split)
-    elif args.decrypt is not None:
-        if len(args.pdf_files) != 1:
-            sys.exit("Error: exactly one input PDF file is required for decryption.")
-        remove_password(args.pdf_files[0], args.output, args.decrypt)
-    else:
-        parser.print_help()
-        sys.exit(1)
+    if args.action == 'merge':
+        merge_pdf_files(args.pdf_files, args.output, args.force)
+    elif args.action == 'split':
+        split_pdf_files(args.pdf_files[0], args.output, args.split, args.force)
+    elif args.action == 'decrypt':
+        remove_password(args.pdf_files[0], args.output, args.decrypt, args.force)
 
 
 if __name__ == '__main__':
